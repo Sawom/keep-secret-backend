@@ -7,6 +7,7 @@ import { JwtStrategy } from './strategies/jwt.strategy.js';
 import { PrismaModule } from '../prisma/prisma.module.js';
 import { AuditLogModule } from '../audit-log/audit-log.module.js';
 import { GoogleStrategy } from './strategies/google.strategy.js';
+import { MobileGoogleAuthController } from './mobile-google-auth.controller.js';
 
 @Module({
   imports: [
@@ -18,7 +19,10 @@ import { GoogleStrategy } from './strategies/google.strategy.js';
       signOptions: { expiresIn: process.env.JWT_EXPIRATION } as any,
     }),
   ],
-  controllers: [AuthController],
+  controllers: [
+    AuthController,
+    MobileGoogleAuthController,
+  ],
   providers: [AuthService, JwtStrategy, GoogleStrategy],
   exports: [AuthService, JwtModule, PassportModule, GoogleStrategy],
 })
