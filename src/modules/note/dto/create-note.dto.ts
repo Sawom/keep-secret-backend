@@ -1,9 +1,15 @@
-import { IsBoolean, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator';
 
 /**
  * ক্লায়েন্ট থেকে এনক্রিপ্টেড নোট তৈরির জন্য ডাটা ভ্যালিডেশন DTO।
  */
 export class CreateNoteDto {
+    // Client (mobile) er toiri UUID. Offline e note banale mobile nijei id baniye pathay.
+    // Same id diye request retry hole server notun note banay na, ager ta-i ferot dey (idempotent).
+    @IsUUID()
+    @IsOptional()
+    id?: string;
+
     // নোটের টাইটেল (must)
     @IsString()
     @IsNotEmpty()

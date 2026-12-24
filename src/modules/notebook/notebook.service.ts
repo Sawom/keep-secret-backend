@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -27,9 +28,24 @@ export class NotebookService {
    */
 
   async create(userId: string, dto: CreateNotebookDto) {
+    // Idempotent create: client id diye notebook age-i toiri hoye thakle (retry) oitai ferot dei.
+    if (dto.id) {
+      const existing = await this.prisma.notebook.findUnique({
+        where: { id: dto.id },
+      });
+      if (existing) {
+        if (existing.userId !== userId) {
+          throw new ConflictException('Notebook id is already in use');
+        }
+        return existing;
+      }
+    }
 
-    const newNotebook = await this.prisma.notebook.create({
+    let newNotebook;
+    try {
+      newNotebook = await this.prisma.notebook.create({
       data: {
+        ...(dto.id ? { id: dto.id } : {}),
         title: dto.title,
         description: dto.description,
         color: dto.color ?? '#3B82F6',
@@ -37,7 +53,17 @@ export class NotebookService {
         position: dto.position ?? 0.0,
         userId: userId, // ইউজারের ফরেন কি (Foreign Key) অ্যাসাইন করা হচ্ছে
       },
-    });
+      });
+    } catch (error: any) {
+      // Duita request ekshathe same id diye ashle P2002 (unique) pabe, tokhon age toiri ta-i ferot dei.
+      if (error?.code === 'P2002' && dto.id) {
+        const existing = await this.prisma.notebook.findUnique({
+          where: { id: dto.id },
+        });
+        if (existing && existing.userId === userId) return existing;
+      }
+      throw error;
+    }
 
     // [Audit Log Trigger]: নোটবুক ক্রিয়েটের লগ
     await this.auditLogService.log(userId, {

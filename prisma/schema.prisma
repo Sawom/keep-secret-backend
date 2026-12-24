@@ -21,6 +21,8 @@ model User {
   googleId      String?    @unique
   masterPinHash String?
 
+  // PURANO: ekta user = ekta refresh token. Ekhon notun login gulo RefreshSession table e jay.
+  // Column ta rakha holo jate age theke login thaka user ra (sid chhara token) bhenge na jay.
   hashedRefreshToken String?
   resetToken       String?
   resetTokenExpiry DateTime?
@@ -32,6 +34,7 @@ model User {
   notebooks     Notebook[]  // 1 user can have many notebook  (1-to-Many)
   notes         Note[]  // 1 user can have many note (1-to-Many)
   auditLogs     AuditLog[]  // 1 user can have many Audit Log (1-to-Many)
+  refreshSessions RefreshSession[] // prottek device/browser er alada login session
 
   @@index([email]) 
 }
@@ -106,6 +109,20 @@ model Note {
   @@index([userId, isDeleted, createdAt])   // To quickly read the active notes on the homepage
   @@index([userId, notebookId])            // To quickly filter notes from a specific notebook
   @@index([notebookId, position])         // To display custom orders inside the notebook
+}
+
+// Per-device login session. Web logout korle shudhu web er session mochhe, mobile er ta thake.
+model RefreshSession {
+  id         String   @id @default(uuid())   // refresh token er `sid` claim e eta thake
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String                          // refresh token er SHA-256 (bcrypt na, karon bcrypt 72 byte porjonto dekhe)
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model AuditLog {

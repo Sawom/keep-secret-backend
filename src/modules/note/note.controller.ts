@@ -55,6 +55,11 @@ export class NoteController {
 
     @Query('search')
     search?: string,
+
+    // ?full=1 dile list e note er pura content ashbe (default e 500 char e kata thake).
+    // Mobile app ei list theke cache kore ar edit kore, tai tar pura content lage.
+    @Query('full')
+    full?: string,
   ) {
     const parsedLimit = Math.min(
       Math.max(
@@ -70,6 +75,7 @@ export class NoteController {
       parsedLimit,
       cursor,
       search,
+      full === '1' || full === 'true',
     );
   }
 

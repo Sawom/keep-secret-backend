@@ -34,9 +34,57 @@ export class AuthService {
     /**
      * [হেলপার: রিফ্রেশ টোকেন জেনারেট - মেয়াদ ৭ দিন]
      */
-    private generateRefreshToken(userId: string, email: string): string {
-        const payload = { sub: userId, email };
+    private generateRefreshToken(userId: string, email: string, sessionId: string): string {
+        // `sid` = RefreshSession table er id. Eta diye bujhi kon device/browser er token.
+        const payload = { sub: userId, email, sid: sessionId };
         return this.jwtService.sign(payload, { expiresIn: '7d' });
+    }
+
+    /**
+     * [Helper: token hash]
+     * Refresh token er SHA-256 hash. Age bcrypt chilo, kintu bcrypt shudhu prothom 72 byte dekhe,
+     * tai ek user er shob refresh token ke "same" dhorto. SHA-256 pura token dekhe.
+     */
+    private hashToken(token: string): string {
+        return crypto.createHash('sha256').update(token).digest('hex');
+    }
+
+    /**
+     * [Helper: notun login session toiri]
+     * Prottek login (web, mobile, onno device) er jonno alada RefreshSession row hoy.
+     * Tai web e logout korle mobile er session ar bhenge jay na.
+     */
+    private async createRefreshSession(userId: string, email: string): Promise<string> {
+        const sessionId = crypto.randomUUID();
+        const refreshToken = this.generateRefreshToken(userId, email, sessionId);
+        const now = new Date();
+
+        await this.prisma.refreshSession.create({
+            data: {
+                id: sessionId,
+                userId,
+                tokenHash: this.hashToken(refreshToken),
+                expiresAt: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000),
+            },
+        });
+
+        // Table jate na fule: meyad shesh hoye jawa session mochhe, ar ekjon user er max 10 ta session rakhi.
+        await this.prisma.refreshSession.deleteMany({
+            where: { userId, expiresAt: { lt: now } },
+        });
+        const extra = await this.prisma.refreshSession.findMany({
+            where: { userId },
+            orderBy: { lastUsedAt: 'desc' },
+            skip: 10,
+            select: { id: true },
+        });
+        if (extra.length > 0) {
+            await this.prisma.refreshSession.deleteMany({
+                where: { id: { in: extra.map((x) => x.id) } },
+            });
+        }
+
+        return refreshToken;
     }
 
     /**
@@ -97,14 +145,8 @@ export class AuthService {
 
         // ডুয়াল টোকেন তৈরি
         const accessToken = this.generateAccessToken(user.id, user.email);
-        const refreshToken = this.generateRefreshToken(user.id, user.email);
-
-        // রিফ্রেশ টোকেন হ্যাশ করে ডাটাবেজে সংরক্ষণ (সিকিউরিটির জন্য)
-        const hashedRefreshToken = await bcrypt.hash(refreshToken, 10);
-        await this.prisma.user.update({
-            where: { id: user.id },
-            data: { hashedRefreshToken },
-        });
+        // Notun per-device session (age user.hashedRefreshToken overwrite hoto, ekhon hoy na)
+        const refreshToken = await this.createRefreshSession(user.id, user.email);
 
         await this.auditLogService.log(user.id, {
             action: 'USER_LOGIN',
@@ -150,13 +192,8 @@ export class AuthService {
         }
 
         const accessToken = this.generateAccessToken(user.id, user.email);
-        const refreshToken = this.generateRefreshToken(user.id, user.email);
-
-        const hashedRefreshToken = await bcrypt.hash(refreshToken, 10);
-        await this.prisma.user.update({
-            where: { id: user.id },
-            data: { hashedRefreshToken },
-        });
+        // Google login (web + mobile duitai) o per-device session toiri kore
+        const refreshToken = await this.createRefreshSession(user.id, user.email);
 
         return {
             message: 'Google login successful',
@@ -200,25 +237,64 @@ export class AuthService {
                     },
                 });
 
-            if (
-                !user ||
-                !user.hashedRefreshToken
-            ) {
+            if (!user) {
                 throw new UnauthorizedException(
                     'Access denied'
                 );
             }
 
-            const refreshTokenMatches =
-                await bcrypt.compare(
-                    incomingRefreshToken,
-                    user.hashedRefreshToken
+            if (payload.sid) {
+                // NOTUN token: sid diye nijer device er session khuje hash milai
+                const session =
+                    await this.prisma.refreshSession.findUnique({
+                        where: { id: payload.sid },
+                    });
+
+                const expected = session
+                    ? Buffer.from(session.tokenHash, 'hex')
+                    : null;
+                const actual = Buffer.from(
+                    this.hashToken(incomingRefreshToken),
+                    'hex',
                 );
 
-            if (!refreshTokenMatches) {
-                throw new UnauthorizedException(
-                    'Access denied'
-                );
+                if (
+                    !session ||
+                    session.userId !== user.id ||
+                    session.expiresAt.getTime() < Date.now() ||
+                    !expected ||
+                    expected.length !== actual.length ||
+                    !crypto.timingSafeEqual(expected, actual)
+                ) {
+                    throw new UnauthorizedException(
+                        'Access denied'
+                    );
+                }
+
+                await this.prisma.refreshSession.update({
+                    where: { id: session.id },
+                    data: { lastUsedAt: new Date() },
+                });
+            } else {
+                // PURANO token (sid nai): deploy er age login kora user der jonno
+                // purano logic. Tara porer bar login korle notun system e chole jabe.
+                if (!user.hashedRefreshToken) {
+                    throw new UnauthorizedException(
+                        'Access denied'
+                    );
+                }
+
+                const refreshTokenMatches =
+                    await bcrypt.compare(
+                        incomingRefreshToken,
+                        user.hashedRefreshToken
+                    );
+
+                if (!refreshTokenMatches) {
+                    throw new UnauthorizedException(
+                        'Access denied'
+                    );
+                }
             }
 
             const newAccessToken =
@@ -264,7 +340,16 @@ export class AuthService {
                     refreshToken
                 );
 
-            if (payload?.sub) {
+            if (payload?.sub && payload?.sid) {
+                // NOTUN token: shudhu ei device er session mochhe, onno device logged in thakbe
+                await this.prisma.refreshSession.deleteMany({
+                    where: {
+                        id: payload.sid,
+                        userId: payload.sub,
+                    },
+                });
+            } else if (payload?.sub) {
+                // PURANO token: age ja hoto tai
                 await this.prisma.user.update({
                     where: {
                         id: payload.sub,
@@ -291,6 +376,8 @@ export class AuthService {
      */
     async logout(userId: string) {
         if (userId) {
+            // Ei method "shob device theke logout". Tai shob session muchhi.
+            await this.prisma.refreshSession.deleteMany({ where: { userId } });
             await this.prisma.user.update({
                 where: { id: userId },
                 data: { hashedRefreshToken: null },
@@ -417,6 +504,9 @@ export class AuthService {
         }
 
         const hashedPassword = await bcrypt.hash(dto.newPassword, 10);
+
+        // Password bodlale shob device er session bondho
+        await this.prisma.refreshSession.deleteMany({ where: { userId: user.id } });
 
         await this.prisma.user.update({
             where: { id: user.id },

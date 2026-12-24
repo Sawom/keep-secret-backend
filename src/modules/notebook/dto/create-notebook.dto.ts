@@ -1,10 +1,16 @@
-import { IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID } from 'class-validator';
 
 /**
  * ক্লায়েন্ট (Frontend) থেকে নতুন নোটবুক তৈরির সময় যে ডাটা পাঠানো হবে,
  * এই DTO (Data Transfer Object) ক্লাসটি সেই ডাটার ভ্যালিডেশন নিশ্চিত করে।
  */
 export class CreateNotebookDto {
+    // Client (mobile) er toiri UUID. Offline e notebook banale mobile nijei id pathay.
+    // Retry hole same id diye ager notebook-i ferot ashe, duplicate hoy na.
+    @IsUUID()
+    @IsOptional()
+    id?: string;
+
     // নোটবুকের নাম বা টাইটেল (আবশ্যক)
     @IsString({ message: 'Title must be a string' })
     @IsNotEmpty({ message: 'Title is required' })

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -46,6 +47,20 @@ export class NoteService {
   */
 
   async create(userId: string, dto: CreateNoteDto) {
+    // Idempotent create: client id diye age-i note toiri hoye thakle (retry), notun kichu na baniye oitai ferot dei.
+    if (dto.id) {
+      const existing = await this.prisma.note.findUnique({
+        where: { id: dto.id },
+      });
+
+      if (existing) {
+        if (existing.userId !== userId) {
+          throw new ConflictException('Note id is already in use');
+        }
+        return this.decryptNote(existing);
+      }
+    }
+
     if (dto.notebookId) {
       // মানে deleted notebook-এর ভিতরেও note create করা যাবে না।
       const notebook = await this.prisma.notebook.findFirst({
@@ -100,9 +115,13 @@ export class NoteService {
         )
         : null;
 
-    const newNote =
+    let newNote;
+    try {
+      newNote =
       await this.prisma.note.create({
         data: {
+          // client id thakle seta-i, na thakle DB nijer uuid dibe
+          ...(dto.id ? { id: dto.id } : {}),
           title:
             encryptedTitle.encryptedData,
 
@@ -142,6 +161,18 @@ export class NoteService {
           userId,
         },
       });
+    } catch (error: any) {
+      // Duita request ekshathe same id diye ashle ekta P2002 (unique) pabe. Tokhon age toiri hoyeta-i ferot dei.
+      if (error?.code === 'P2002' && dto.id) {
+        const existing = await this.prisma.note.findUnique({
+          where: { id: dto.id },
+        });
+        if (existing && existing.userId === userId) {
+          return this.decryptNote(existing);
+        }
+      }
+      throw error;
+    }
 
     await this.auditLogService.log(
       userId,
@@ -177,6 +208,7 @@ export class NoteService {
     limit = 20,
     cursor?: string,
     search?: string,
+    full = false,   // true hole content kata hoy na (mobile er jonno)
   ) {
     const normalizedSearch =
       search?.trim().toLowerCase() || '';
@@ -281,7 +313,7 @@ export class NoteService {
 
           content:
             typeof note.content === 'string'
-              ? note.content.slice(0, 500)
+              ? (full ? note.content : note.content.slice(0, 500))
               : '',
 
           color: note.color,
@@ -290,6 +322,7 @@ export class NoteService {
           createdAt: note.createdAt,
           updatedAt: note.updatedAt,
           notebookId: note.notebookId,
+          version: note.version,
         }),
       );
 
@@ -426,7 +459,9 @@ export class NoteService {
           content:
             typeof decrypted.content ===
               'string'
-              ? decrypted.content.slice(0, 500)
+              ? (full
+                ? decrypted.content
+                : decrypted.content.slice(0, 500))
               : '',
 
           color: decrypted.color,
@@ -440,6 +475,8 @@ export class NoteService {
             decrypted.updatedAt,
           notebookId:
             decrypted.notebookId,
+          version:
+            decrypted.version,
         };
       },
     );
@@ -719,6 +756,9 @@ export class NoteService {
           dto.notebookId;
       }
     }
+
+    // Prottek update e version 1 kore barbe. Pore conflict dhorar kaje lagbe.
+    updateData.version = { increment: 1 };
 
     const updatedNote =
       await this.prisma.note.update({
