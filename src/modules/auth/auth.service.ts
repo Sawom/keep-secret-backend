@@ -24,6 +24,23 @@ export class AuthService {
     ) { }
 
     /**
+     * /auth/profile er jonno: JwtStrategy ar DB lookup kore na, tai ekhane user (name, role) DB theke ane.
+     * User delete hoye gele 401 dey (app startup e session check er kaj kore).
+     */
+    async getProfile(userId: string) {
+        const user = await this.prisma.user.findUnique({ where: { id: userId } });
+        if (!user) {
+            throw new UnauthorizedException('User no longer exists');
+        }
+        return {
+            id: user.id,
+            email: user.email,
+            name: user.fullName,
+            role: user.role,
+        };
+    }
+
+    /**
       * [হেলপার: এক্সেস টোকেন জেনারেট - মেয়াদ ১০ মিনিট]
       */
     private generateAccessToken(userId: string, email: string): string {

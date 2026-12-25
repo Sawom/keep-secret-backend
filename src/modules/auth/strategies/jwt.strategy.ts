@@ -45,32 +45,18 @@ export class JwtStrategy
         });
     }
 
-    // return db role
-    async validate(
+    // Performance: ager moto proti request e DB theke user ana hoy na.
+    // Token er signature + expiry (10 min) ei jothesto. Note/notebook API shudhu user.id use kore.
+    // Role/name dorkar hole (admin route, /auth/profile) shei jayga nije DB theke ane.
+    validate(
         payload: {
             sub: string;
             email: string;
         }
     ) {
-        const user =
-            await this.prisma.user.findUnique({
-                where: {
-                    id: payload.sub,
-                },
-            });
-
-        if (!user) {
-            throw new UnauthorizedException(
-                'User no longer exists'
-            );
-        }
-
         return {
-            id: user.id,
-            email: user.email,
-            name: user.fullName,
-            // Admin authorization uses the current role stored in Neon/Prisma.
-            role: user.role,
+            id: payload.sub,
+            email: payload.email,
         };
     }
 

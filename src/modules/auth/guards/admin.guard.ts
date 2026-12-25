@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Request } from 'express';
+import { PrismaService } from '../../prisma/prisma.service.js';
 
 interface AdminRequest extends Request {
     user?: { id: string; role?: string };
@@ -7,11 +8,21 @@ interface AdminRequest extends Request {
 
 @Injectable()
 export class AdminGuard implements CanActivate {
-    // BACKEND: JWT authentication runs first; this guard then checks the DB role attached by JwtStrategy.
-    canActivate(context: ExecutionContext): boolean {
-        const request = context.switchToHttp().getRequest<AdminRequest>();
+    constructor(private readonly prisma: PrismaService) { }
 
-        if (request.user?.role !== 'ADMIN') {
+    // JwtStrategy ekhon DB lookup kore na, tai role ekhane (shudhu admin route e) DB theke fresh ane.
+    async canActivate(context: ExecutionContext): Promise<boolean> {
+        const request = context.switchToHttp().getRequest<AdminRequest>();
+        const userId = request.user?.id;
+
+        const user = userId
+            ? await this.prisma.user.findUnique({
+                where: { id: userId },
+                select: { role: true },
+            })
+            : null;
+
+        if (user?.role !== 'ADMIN') {
             throw new ForbiddenException('Admin access required');
         }
 

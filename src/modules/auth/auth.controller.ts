@@ -261,7 +261,9 @@ export class AuthController {
    */
     @UseGuards(JwtAuthGuard)
     @Get('profile')
-    getProfile(@GetUser() user: { id: string; email: string; name: string }) {
+    async getProfile(@GetUser() tokenUser: { id: string; email: string }) {
+        // Strategy te DB lookup nai, tai profile (name, role) ekhane DB theke ane.
+        const user = await this.authService.getProfile(tokenUser.id);
         return {
             message: 'Profile retrieved successfully',
             user,
